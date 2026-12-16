@@ -407,10 +407,7 @@ export default function App() {
           >
             {largeText ? "A−" : "A+"}
           </button>
-          <span className={`conn-badge ${apiOnline ? "ok" : "down"}`}>
-            <i />
-            {apiOnline ? "Live DB" : "Offline"}
-          </span>
+          
         </div>
       </header>
 
