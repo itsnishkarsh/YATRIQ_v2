@@ -421,7 +421,7 @@ export default function App() {
             <section className="cinematic-hero">
               {HERO_CLIPS.map((src, idx) =>
                 !failedMedia[src] ? (
-                  <video
+                  <video preload="metadata" playsInline
                     key={src}
                     ref={(el) => {
                       heroVideoRefs.current[idx] = el;

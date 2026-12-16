@@ -1,4 +1,4 @@
-﻿import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect } from "react";
 import { API } from "../api";
 
 const STARTERS = [
@@ -56,6 +56,57 @@ function YatriqMascot({ mood = "idle", size = 56 }) {
       <rect x="19" y="52" width="7" height="4.5" rx="2.2" fill="#171412" />
       <rect x="38" y="52" width="7" height="4.5" rx="2.2" fill="#171412" />
     </svg>
+  );
+}
+
+
+const THINKING_STEPS = [
+  { tag: "GTFS", line: "Scanning 3,721 real 2026 Mumbai locals..." },
+  { tag: "CROWD", line: "Measuring peak-hour squeeze & comfort scores..." },
+  { tag: "RADAR", line: "Checking live Mumbai rainfall & corridor load..." },
+  { tag: "AI", line: "Picking the smoothest ride for you..." },
+];
+
+function AiThinkingStage() {
+  const [stepIdx, setStepIdx] = useState(0);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      setStepIdx((i) => (i + 1) % THINKING_STEPS.length);
+    }, 1350);
+    return () => clearInterval(id);
+  }, []);
+
+  const current = THINKING_STEPS[stepIdx];
+
+  return (
+    <div className="chat-bubble assistant thinking-stage-card" role="status" aria-live="polite">
+      <div className="thinking-track-scene">
+        <div className="track-train-runner">
+          <YatriqMascot mood="thinking" size={44} />
+        </div>
+        <div className="track-rail-line">
+          <span className="track-rail-glow" />
+        </div>
+        <div className="track-sleepers" />
+      </div>
+
+      <div className="thinking-stage-meta">
+        <div className="thinking-step-pills">
+          {THINKING_STEPS.map((st, idx) => (
+            <span
+              key={st.tag}
+              className={`step-chip ${idx === stepIdx ? "active" : idx < stepIdx ? "done" : ""}`}
+            >
+              {st.tag}
+            </span>
+          ))}
+        </div>
+        <p key={stepIdx} className="thinking-status-line">
+          {current.line}
+        </p>
+      </div>
+    </div>
   );
 }
 
@@ -358,15 +409,7 @@ export default function RailAssistant({ onAction }) {
               </div>
             ))}
 
-            {loading && (
-              <div className="chat-bubble assistant thinking-bubble">
-                <YatriqMascot mood="thinking" size={46} />
-                <div className="thinking-copy">
-                  <span>Scanning Mumbai GTFS &amp; weather</span>
-                  <div className="thinking-dots"><i /><i /><i /></div>
-                </div>
-              </div>
-            )}
+            {loading && <AiThinkingStage />}
             <div ref={endRef} />
           </div>
 
