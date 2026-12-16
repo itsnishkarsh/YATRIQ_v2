@@ -9,14 +9,17 @@ from pydantic import BaseModel, Field
 from .config import settings
 from .db import get_db_connection
 from .mumbai import router as mumbai_router
+from .assistant import router as assistant_router
 
 app = FastAPI(title=settings.app_name, version=settings.app_version)
 app.include_router(mumbai_router)
+app.include_router(assistant_router)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_credentials=True,
+    allow_origin_regex=r"https://.*\.vercel\.app",
     allow_methods=["*"],
     allow_headers=["*"],
 )

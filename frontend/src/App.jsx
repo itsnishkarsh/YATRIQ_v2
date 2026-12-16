@@ -1,8 +1,10 @@
-﻿import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import "./App.css";
 import MumbaiRealMap from "./components/MumbaiRealMap";
+import RailAssistant from "./components/RailAssistant";
+import PinnedCommuteBar from "./components/PinnedCommuteBar";
 
-const API = "http://127.0.0.1:8000";
+import { API } from "./api";
 
 const HERO_CLIPS = [
   "/media/hero-1.mp4",
@@ -52,7 +54,8 @@ function getFriendlyRisk(tier) {
 }
 
 export default function App() {
-  const [activeView, setActiveView] = useState("story"); // 'story' | 'mumbai' | 'india'
+  const [activeView, setActiveView] = useState("story");
+  const [mumbaiIntent, setMumbaiIntent] = useState(null); // 'story' | 'mumbai' | 'india'
   const [overview, setOverview] = useState(null);
   const [mumbaiOverview, setMumbaiOverview] = useState(null);
   const [stations, setStations] = useState([]);
@@ -81,6 +84,10 @@ export default function App() {
   const [prevDelay, setPrevDelay] = useState(10);
   const [dayOfWeek, setDayOfWeek] = useState(0);
   const [prediction, setPrediction] = useState(null);
+  const [autoForecast, setAutoForecast] = useState(null);
+  const [routeProfile, setRouteProfile] = useState([]);
+  const [loadingForecast, setLoadingForecast] = useState(false);
+  const [useLiveOverride, setUseLiveOverride] = useState(false);
   const [simStation, setSimStation] = useState("");
   const [simDelay, setSimDelay] = useState(20);
   const [simResult, setSimResult] = useState(null);
@@ -183,22 +190,119 @@ export default function App() {
 
   const allHeroFailed = HERO_CLIPS.every((src) => failedMedia[src]);
 
+  const handleAssistantAction = (action) => {
+    if (!action) return;
+    if (action.type === "open_mumbai_plan" || action.type === "open_mumbai_station") {
+      setMumbaiIntent({ ...action, ts: Date.now() });
+      navigate("mumbai");
+    } else if (action.type === "open_india_train" && action.train_number) {
+      handleSearch(null, action.train_number);
+    }
+  };
+
   const navigate = (view) => {
     setActiveView(view);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  const computeAutoForecast = async (trainObj, stopCode, dow, stopsList) => {
+    if (!trainObj || !stopCode) return;
+    setLoadingForecast(true);
+    try {
+      // 1. Probe target stop to fetch its real Neon historical pair median
+      const probeRes = await fetch(`${API}/api/predict`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          train_number: trainObj.train_number,
+          station_code: stopCode,
+          prev_station_delay: 0,
+          day_of_week: Number(dow),
+        }),
+      });
+      const probe = await probeRes.json();
+      const histMed = Math.max(0, Number(probe.historical_pair_median_min || 0));
+
+      // 2. Run Typical (seeded with historical median) & Busy-Day forecast automatically
+      const [typRes, busyRes] = await Promise.all([
+        fetch(`${API}/api/predict`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            train_number: trainObj.train_number,
+            station_code: stopCode,
+            prev_station_delay: histMed,
+            day_of_week: Number(dow),
+          }),
+        }).then((r) => r.json()),
+        fetch(`${API}/api/predict`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            train_number: trainObj.train_number,
+            station_code: stopCode,
+            prev_station_delay: Math.round(Math.max(15, histMed * 1.85)),
+            day_of_week: Number(dow),
+          }),
+        }).then((r) => r.json()),
+      ]);
+
+      setAutoForecast({
+        typical: typRes,
+        busy: busyRes,
+        histMedian: histMed,
+      });
+      setPrediction(typRes);
+
+      // 3. Build Full-Route Reliability Strip across key stops
+      if (stopsList && stopsList.length > 1) {
+        const step = Math.max(1, Math.floor(stopsList.length / 8));
+        const sampled = stopsList.filter((_, idx) => idx % step === 0 || idx === stopsList.length - 1).slice(0, 9);
+        const strip = await Promise.all(
+          sampled.map(async (st) => {
+            const r = await fetch(`${API}/api/predict`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                train_number: trainObj.train_number,
+                station_code: st.station_code,
+                prev_station_delay: 0,
+                day_of_week: Number(dow),
+              }),
+            }).then((x) => x.json());
+            return {
+              ...st,
+              histMed: Number(r.historical_pair_median_min || 0),
+              delta: Number(r.predicted_segment_delta_min || 0),
+              risk: r.risk_tier,
+            };
+          })
+        );
+        setRouteProfile(strip);
+      }
+    } catch {
+      setAutoForecast(null);
+    } finally {
+      setLoadingForecast(false);
+    }
+  };
+
   const selectTrain = async (train) => {
     setSelectedTrain(train);
     setPrediction(null);
+    setAutoForecast(null);
+    setRouteProfile([]);
     setSimResult(null);
+    setUseLiveOverride(false);
     const res = await fetch(`${API}/api/trains/${train.train_number}/route`);
     const data = await res.json();
     const stops = data.stops || [];
     setRouteStops(stops);
     if (stops.length > 0) {
-      setPredStation(stops[Math.min(2, stops.length - 1)].station_code);
+      const defaultStop = stops[Math.min(3, stops.length - 1)].station_code;
+      setPredStation(defaultStop);
       setSimStation(stops[0].station_code);
+      computeAutoForecast(train, defaultStop, dayOfWeek, stops);
     }
   };
 
@@ -446,6 +550,8 @@ export default function App() {
               </div>
             </section>
 
+            <PinnedCommuteBar onOpenRoute={(from, to, hour) => handleAssistantAction({ type: "open_mumbai_plan", from_stop: from, to_stop: to, hour })} />
+
             {/* Graphical Scroll Story: How YATRIQ Works */}
             <section id="how-it-works" className="story-block">
               <div className="container-narrow">
@@ -684,7 +790,7 @@ export default function App() {
         {/* VIEW 2: REAL 2026 MUMBAI SUBURBAN MAP */}
         {activeView === "mumbai" && (
           <section className="container-wide">
-            <MumbaiRealMap />
+            <MumbaiRealMap initialIntent={mumbaiIntent} />
           </section>
         )}
 
@@ -693,13 +799,37 @@ export default function App() {
           <section className="container-wide workspace-wrap">
             <div className="workspace-head">
               <div>
-                <span className="kicker">PILLAR 02 · LIVE LIGHTGBM V2 &amp; NEON POSTGRESQL</span>
-                <h2>All-India Trunk Delay Predictor &amp; Bottleneck Analytics</h2>
+                <span className="kicker">PILLAR 02 ? ALL-INDIA EXPRESS DELAY INTELLIGENCE</span>
+                <h2>Will Your Express Train Be Late?</h2>
                 <p className="muted-lead">
-                  Search any Western or Central corridor train to predict
-                  arrival delay with our trained ML model or run an explicit
-                  what-if disruption check.
+                  No confusing inputs needed. Just pick a Western or Central express train to see its
+                  typical delay, where on the route delays usually happen, and how much buffer to keep.
                 </p>
+              </div>
+            </div>
+
+            {/* Plain-English 3-Step Guide */}
+            <div className="lab-explainer-strip">
+              <div className="explainer-pill">
+                <span>1</span>
+                <div>
+                  <strong>Pick Your Train</strong>
+                  <small>Search by train number or click a quick pick below.</small>
+                </div>
+              </div>
+              <div className="explainer-pill">
+                <span>2</span>
+                <div>
+                  <strong>Check Normal vs. Busy Day</strong>
+                  <small>Our AI uses 3.54 lakh real past runs ? zero manual delay entry needed.</small>
+                </div>
+              </div>
+              <div className="explainer-pill">
+                <span>3</span>
+                <div>
+                  <strong>Test a &ldquo;What-If&rdquo; Hold-Up</strong>
+                  <small>Optional right-side tool shows if a late train recovers time before your stop.</small>
+                </div>
               </div>
             </div>
 
@@ -716,21 +846,26 @@ export default function App() {
             </form>
 
             <div className="pill-group" style={{ marginTop: "0.75rem" }}>
-              <span className="muted-note" style={{ alignSelf: "center" }}>Quick picks:</span>
-              {["12951", "12961", "12809", "12009"].map((code) => (
+              <span className="muted-note" style={{ alignSelf: "center" }}>Popular trains:</span>
+              {[
+                { code: "12951", label: "12951 ? Mumbai Rajdhani" },
+                { code: "12961", label: "12961 ? Avantika Express" },
+                { code: "12809", label: "12809 ? Howrah Mail" },
+                { code: "12009", label: "12009 ? Shatabdi Express" },
+              ].map((item) => (
                 <button
-                  key={code}
+                  key={item.code}
                   type="button"
-                  className="filter-pill"
-                  onClick={() => handleSearch(null, code)}
+                  className={`filter-pill ${selectedTrain?.train_number === item.code ? "active" : ""}`}
+                  onClick={() => handleSearch(null, item.code)}
                 >
-                  Train {code}
+                  {item.label}
                 </button>
               ))}
             </div>
 
-            {searchResults.length > 0 && (
-              <div className="pill-group" style={{ marginTop: "1rem" }}>
+            {searchResults.length > 1 && (
+              <div className="pill-group" style={{ marginTop: "0.75rem" }}>
                 {searchResults.map((t) => (
                   <button
                     key={t.train_number}
@@ -740,7 +875,7 @@ export default function App() {
                     }`}
                     onClick={() => selectTrain(t)}
                   >
-                    <strong>{t.train_number}</strong> · {t.train_name}
+                    <strong>{t.train_number}</strong> ? {t.train_name}
                   </button>
                 ))}
               </div>
@@ -748,104 +883,158 @@ export default function App() {
 
             {selectedTrain && routeStops.length > 0 ? (
               <div className="lab-two-col">
+                {/* LEFT CARD: AUTOMATIC COMMUTER VERDICT */}
                 <div className="surface-panel">
-                  <span className="kicker">ML DELAY FORECAST</span>
-                  <h3>{selectedTrain.train_number} — {selectedTrain.train_name}</h3>
+                  <span className="kicker">AUTOMATIC AI FORECAST ? NO MANUAL DELAY NEEDED</span>
+                  <h3>{selectedTrain.train_number} ? {selectedTrain.train_name}</h3>
 
-                  <div className="form-field">
-                    <label htmlFor="pred-stop">Target Station</label>
-                    <select
-                      id="pred-stop"
-                      className="clean-select"
-                      value={predStation}
-                      onChange={(e) => setPredStation(e.target.value)}
-                    >
-                      {routeStops.map((s) => (
-                        <option key={s.station_code} value={s.station_code}>
-                          Stop {s.stop_sequence}: {s.station_name} ({s.station_code})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="form-field">
-                    <label htmlFor="prev-del">Delay at previous station (minutes)</label>
-                    <div className="pill-group" style={{ marginBottom: "0.4rem" }}>
-                      {[0, 10, 25, 45].map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          className={`filter-pill ${Number(prevDelay) === m ? "active" : ""}`}
-                          onClick={() => setPrevDelay(m)}
-                        >
-                          {m === 0 ? "On time" : `+${m} min`}
-                        </button>
-                      ))}
+                  <div className="form-row-2">
+                    <div className="form-field">
+                      <label htmlFor="pred-stop">Station You Are Checking</label>
+                      <select
+                        id="pred-stop"
+                        className="clean-select"
+                        value={predStation}
+                        onChange={(e) => {
+                          setPredStation(e.target.value);
+                          computeAutoForecast(selectedTrain, e.target.value, dayOfWeek, routeStops);
+                        }}
+                      >
+                        {routeStops.map((s) => (
+                          <option key={s.station_code} value={s.station_code}>
+                            Stop {s.stop_sequence}: {s.station_name} ({s.station_code})
+                          </option>
+                        ))}
+                      </select>
                     </div>
-                    <input
-                      id="prev-del"
-                      type="number"
-                      className="clean-input"
-                      value={prevDelay}
-                      onChange={(e) => setPrevDelay(e.target.value)}
-                    />
+
+                    <div className="form-field">
+                      <label htmlFor="dow">Day of Travel</label>
+                      <select
+                        id="dow"
+                        className="clean-select"
+                        value={dayOfWeek}
+                        onChange={(e) => {
+                          const d = Number(e.target.value);
+                          setDayOfWeek(d);
+                          computeAutoForecast(selectedTrain, predStation, d, routeStops);
+                        }}
+                      >
+                        {DAYS.map((d, idx) => (
+                          <option key={d} value={idx}>{d}</option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
 
-                  <div className="form-field">
-                    <label htmlFor="dow">Day of Travel</label>
-                    <select
-                      id="dow"
-                      className="clean-select"
-                      value={dayOfWeek}
-                      onChange={(e) => setDayOfWeek(Number(e.target.value))}
-                    >
-                      {DAYS.map((d, idx) => (
-                        <option key={d} value={idx}>{d}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <button
-                    type="button"
-                    className="btn-maroon-solid full-w"
-                    onClick={runPrediction}
-                  >
-                    Run LightGBM v2 Prediction
-                  </button>
-
-                  {prediction && friendlyRisk && (
+                  {loadingForecast ? (
+                    <div className="outcome-box">Calculating expected arrival window from Neon history...</div>
+                  ) : autoForecast && friendlyRisk ? (
                     <div className={`outcome-box ${friendlyRisk.cls}`}>
                       <div className="outcome-top">
-                        <div>
-                          <span className="kicker">PREDICTED ARRIVAL DELAY</span>
-                          <div className="outcome-big">
-                            {prediction.predicted_delay_min} min
-                          </div>
-                        </div>
+                        <span className="kicker" style={{ marginBottom: 0 }}>PLAIN-ENGLISH ARRIVAL VERDICT</span>
                         <span className={`risk-tag ${friendlyRisk.cls}`}>
                           {friendlyRisk.label}
                         </span>
                       </div>
-                      <p>{friendlyRisk.note}</p>
+
+                      <div className="verdict-cards-2">
+                        <div className="verdict-tile">
+                          <small>Normal Day</small>
+                          <strong>+{autoForecast.typical.predicted_delay_min} min</strong>
+                          <span>Most common arrival</span>
+                        </div>
+                        <div className="verdict-tile busy">
+                          <small>Busy / Bad Day</small>
+                          <strong>+{autoForecast.busy.predicted_delay_min} min</strong>
+                          <span>Keep this much pickup buffer</span>
+                        </div>
+                      </div>
+
+                      <p style={{ margin: "0.75rem 0 0.4rem" }}>
+                        <strong>What to do:</strong> {friendlyRisk.note}
+                      </p>
                       <small className="muted-note">
-                        Segment change: {prediction.predicted_segment_delta_min}m ·
-                        Historical median at this stop: {prediction.historical_pair_median_min}m
+                        {Number(autoForecast.typical.predicted_segment_delta_min) < 0
+                          ? `This train usually makes up about ${Math.abs(autoForecast.typical.predicted_segment_delta_min)} min on the stretch right before this station.`
+                          : `This train usually loses about ${autoForecast.typical.predicted_segment_delta_min} min on the stretch right before this station.`}
                       </small>
                     </div>
+                  ) : null}
+
+                  {routeProfile.length > 0 && (
+                    <div className="route-strip-wrap">
+                      <span className="kicker">JOURNEY DELAY TIMELINE (CLICK ANY STOP TO INSPECT)</span>
+                      <div className="route-timeline">
+                        {routeProfile.map((st) => {
+                          const dotColor =
+                            st.histMed <= 5 ? "#147047" : st.histMed <= 15 ? "#d97706" : "#b91c1c";
+                          return (
+                            <button
+                              key={st.station_code}
+                              type="button"
+                              className={`timeline-stop ${predStation === st.station_code ? "active" : ""}`}
+                              onClick={() => {
+                                setPredStation(st.station_code);
+                                computeAutoForecast(selectedTrain, st.station_code, dayOfWeek, routeStops);
+                              }}
+                            >
+                              <i style={{ background: dotColor }} />
+                              <div>
+                                <strong>{st.station_name}</strong>
+                                <span>{st.station_code} ? Typical +{st.histMed}m</span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   )}
+
+                  <div style={{ marginTop: "1rem" }}>
+                    <button
+                      type="button"
+                      className="filter-pill"
+                      onClick={() => setUseLiveOverride((v) => !v)}
+                    >
+                      {useLiveOverride ? "Hide Live Onboard Override ?" : "Already on this train? Enter current delay ?"}
+                    </button>
+
+                    {useLiveOverride && (
+                      <div className="override-box">
+                        <div className="form-field">
+                          <label htmlFor="prev-del">How late was it at the last station? (minutes)</label>
+                          <input
+                            id="prev-del"
+                            type="number"
+                            className="clean-input"
+                            value={prevDelay}
+                            onChange={(e) => setPrevDelay(e.target.value)}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-maroon-solid full-w"
+                          onClick={runPrediction}
+                        >
+                          Update Forecast With Live Delay
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
+                {/* RIGHT CARD: SIMPLE WHAT-IF DELAY RIPPLE CHECKER */}
                 <div className="surface-panel">
-                  <span className="kicker">EXPLICIT WHAT-IF TOOL (SIMULATION)</span>
-                  <h3>Downstream Delay Propagation Check</h3>
-                  <p className="muted-note">
-                    Test how a hypothetical delay at one stop tapers down across
-                    upcoming stations. Always marked clearly as a planning
-                    simulation.
+                  <span className="kicker">OPTIONAL &ldquo;WHAT-IF&rdquo; PLANNING TOOL</span>
+                  <h3>&ldquo;What-If&rdquo; Delay Ripple Checker</h3>
+                  <p className="muted-note" style={{ marginTop: 0 }}>
+                    Curious what happens if this train gets stuck early in its journey? Pick a
+                    starting delay below to see how much of it recovers stop-by-stop downstream.
                   </p>
 
                   <div className="form-field">
-                    <label htmlFor="sim-stop">Disruption Starting Station</label>
+                    <label htmlFor="sim-stop">Where does the hold-up start?</label>
                     <select
                       id="sim-stop"
                       className="clean-select"
@@ -861,7 +1050,19 @@ export default function App() {
                   </div>
 
                   <div className="form-field">
-                    <label htmlFor="sim-min">Initial Delay (minutes)</label>
+                    <label htmlFor="sim-min">Suppose it gets delayed by:</label>
+                    <div className="pill-group" style={{ marginBottom: "0.5rem" }}>
+                      {[15, 30, 60, 90].map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          className={`filter-pill ${Number(simDelay) === m ? "active" : ""}`}
+                          onClick={() => setSimDelay(m)}
+                        >
+                          +{m} min
+                        </button>
+                      ))}
+                    </div>
                     <input
                       id="sim-min"
                       type="number"
@@ -876,22 +1077,27 @@ export default function App() {
                     className="btn-dark-solid full-w"
                     onClick={runSimulation}
                   >
-                    Simulate Downstream Impact
+                    See Downstream Ripple Effect
                   </button>
 
                   {simResult && (
                     <div className="outcome-box">
-                      <div className="sim-label">HYPOTHETICAL SIMULATION · NOT LIVE DATA</div>
+                      <div className="sim-label">WHAT-IF SIMULATION ? NOT LIVE TRACKING</div>
                       <div className="departure-list">
-                        {simResult.downstream_impact.slice(0, 8).map((s) => (
-                          <div key={s.station_code} className="dep-row">
-                            <div className="dep-info">
-                              <strong>{s.station_name}</strong>
-                              <span>{s.station_code}</span>
+                        {simResult.downstream_impact.slice(0, 8).map((s) => {
+                          const pct = Math.min(100, Math.round((s.simulated_delay_min / Math.max(1, Number(simDelay))) * 100));
+                          return (
+                            <div key={s.station_code} className="dep-row ripple-row">
+                              <div className="dep-info">
+                                <strong>{s.station_name} ({s.station_code})</strong>
+                                <div className="compare-track" style={{ height: "7px", marginTop: "4px" }}>
+                                  <div className="compare-fill best-bar" style={{ width: `${pct}%` }} />
+                                </div>
+                              </div>
+                              <span className="dep-time">+{s.simulated_delay_min}m</span>
                             </div>
-                            <span className="dep-time">+{s.simulated_delay_min}m</span>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -899,8 +1105,7 @@ export default function App() {
               </div>
             ) : (
               <div className="empty-box">
-                Select or search a train above to run live LightGBM v2 delay
-                predictions against your Neon database.
+                Click one of the popular trains above (like <strong>12951 ? Mumbai Rajdhani</strong>) or search any WR/CR train number to see its automatic delay forecast and route timeline.
               </div>
             )}
 
@@ -908,8 +1113,8 @@ export default function App() {
               <div className="surface-panel">
                 <div className="panel-head-row">
                   <div>
-                    <span className="kicker">VERIFIED HISTORICAL LOGS</span>
-                    <h3>Highest Delay Trunk Stations</h3>
+                    <span className="kicker">HISTORICAL BOTTLENECKS (3.54 LAKH PAST RUNS)</span>
+                    <h3>Slowest Express Junctions by Zone</h3>
                   </div>
                   <select
                     className="clean-select"
@@ -932,7 +1137,7 @@ export default function App() {
                       <div key={s.station_code}>
                         <div className="compare-meta">
                           <span><strong>{s.station_name}</strong> ({s.station_code})</span>
-                          <span>{s.avg_delay_min}m avg · {s.median_delay_min}m med</span>
+                          <span>Avg +{s.avg_delay_min}m ? Typical +{s.median_delay_min}m</span>
                         </div>
                         <div className="compare-track">
                           <div className="compare-fill best-bar" style={{ width: `${pct}%` }} />
@@ -944,27 +1149,27 @@ export default function App() {
               </div>
 
               <div className="surface-panel">
-                <span className="kicker">MODEL EVALUATION</span>
-                <h3>Chronological Benchmark Details</h3>
+                <span className="kicker">HOW ACCURATE IS OUR AI?</span>
+                <h3>Tested on Unseen Future Dates</h3>
                 <p className="muted-note">
-                  Strictly split by date so future unseen runs evaluate real
-                  generalization without data leakage.
+                  On 88,711 future train arrivals the AI had never seen before, its typical error
+                  was just <strong>2.66 minutes</strong> ? beating simple historical averages by over 69%.
                 </p>
                 <button
                   type="button"
                   className="filter-pill"
                   onClick={() => setShowTechMetrics((v) => !v)}
                 >
-                  {showTechMetrics ? "Hide Full Metrics Table ▲" : "Show Full MAE / RMSE Table ▼"}
+                  {showTechMetrics ? "Hide Technical Benchmark Table ?" : "For Data Nerds: Show MAE / RMSE Table ?"}
                 </button>
                 {showTechMetrics && modelInfo && (
                   <table className="clean-table">
                     <thead>
                       <tr>
                         <th>Model</th>
-                        <th>MAE</th>
+                        <th>Avg Error</th>
                         <th>RMSE</th>
-                        <th>Median AE</th>
+                        <th>Typical Error</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -998,6 +1203,7 @@ export default function App() {
           </div>
         </div>
       </footer>
+      <RailAssistant onAction={handleAssistantAction} />
     </div>
   );
 }
