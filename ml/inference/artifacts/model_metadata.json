@@ -1,0 +1,40 @@
+{
+  "model_version": "delay_lgbm_v2",
+  "target_type": "residual_delta",
+  "features": [
+    "stop_sequence",
+    "distance_km",
+    "segment_distance_km",
+    "sch_arr_hour",
+    "day_of_week",
+    "is_weekend",
+    "prev_station_delay",
+    "hist_pair_median",
+    "hist_station_median",
+    "hist_station_delta"
+  ],
+  "train_rows": 354171,
+  "test_rows": 88711,
+  "cutoff_date": "2024-09-25",
+  "global_median_min": 8.0,
+  "metrics": [
+    {
+      "model": "Baseline A: Historical Median",
+      "mae_min": 27.68,
+      "rmse_min": 66.8,
+      "median_ae_min": 7.0
+    },
+    {
+      "model": "Baseline B: Upstream Carryover",
+      "mae_min": 9.86,
+      "rmse_min": 27.97,
+      "median_ae_min": 3.0
+    },
+    {
+      "model": "YATRIQ LightGBM v2 (Residual)",
+      "mae_min": 8.38,
+      "rmse_min": 26.24,
+      "median_ae_min": 2.66
+    }
+  ]
+}
