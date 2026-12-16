@@ -1,31 +1,24 @@
-﻿# Environment & Secrets
+﻿# Secrets & Environment
 .env
-.env.local
-
-# Data & Model Artefacts
-data/raw/*
-data/interim/*
-data/processed/*
-!data/raw/.gitkeep
-!data/interim/.gitkeep
-!data/processed/.gitkeep
-*.parquet
-*.csv
-*.pkl
-*.pt
-*.onnx
+.env.*
+!.env.example
 
 # Python
+.venv/
 __pycache__/
 *.py[cod]
-.venv/
-venv/
+.pytest_cache/
 
-# Node / React
+# Node & Vite Frontend
 frontend/node_modules/
 frontend/dist/
-frontend/build/
+*.log
 
-# OS & Editors
+# Raw / Interim Datasets (reproducible via scripts)
+data/raw/
+data/interim/
+
+# OS / Editor clutter
 .DS_Store
+Thumbs.db
 .vscode/

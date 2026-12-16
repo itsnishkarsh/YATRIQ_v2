@@ -1,4 +1,4 @@
-﻿from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from .db import get_db_connection
 
 router = APIRouter(prefix="/api/mumbai", tags=["Mumbai Suburban (2026 GTFS)"])
@@ -88,7 +88,7 @@ def get_peak_headways(
                     s.lat,
                     s.lon,
                     COUNT(DISTINCT mst.trip_id) AS train_count,
-                    ROUND((COUNT(DISTINCT mst.trip_id)::numeric / %s), 1) AS trains_per_hour,
+                    ROUND((COUNT(DISTINCT mst.trip_id)::numeric / %s::numeric), 1) AS trains_per_hour,
                     ROUND((%s::numeric / NULLIF(COUNT(DISTINCT mst.trip_id), 0)), 1) AS avg_headway_min
                 FROM mumbai_stop_times mst
                 JOIN mumbai_stops s ON mst.stop_id = s.stop_id
