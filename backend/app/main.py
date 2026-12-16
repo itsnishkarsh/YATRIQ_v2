@@ -46,6 +46,11 @@ class SimulateRequest(BaseModel):
     recovery_per_stop_min: float = Field(1.5, ge=0, le=15)
 
 
+@app.get("/ping")
+def ping():
+    return {"ok": True}
+
+
 @app.get("/health")
 def health_check():
     try:
