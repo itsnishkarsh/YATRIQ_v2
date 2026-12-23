@@ -747,6 +747,13 @@ body {
   margin-bottom: 1rem;
 }
 
+/* Flex children must be allowed to shrink, otherwise a wide pill row or a
+   <select> with long options blows the row out past its container. */
+.filter-bar > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .pill-group {
   display: flex;
   flex-wrap: wrap;
@@ -989,10 +996,20 @@ body {
   flex-direction: column;
   gap: 0.35rem;
   margin-bottom: 0.95rem;
+  min-width: 0;
 }
 .form-field label {
   font-size: 0.86rem;
   font-weight: 700;
+}
+
+/* A <select> sizes itself to its longest <option>; without this it inflates the
+   grid track / flex row it sits in and forces horizontal page scroll. */
+.form-field > select,
+.form-field > input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .outcome-box {
@@ -1121,7 +1138,7 @@ body {
   .accuracy-layout,
   .map-grid,
   .lab-two-col {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .diagram-arrow {
     transform: rotate(90deg);
@@ -1680,7 +1697,7 @@ a,
 @media (max-width: 960px) {
   .planner-controls,
   .form-row-2 {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -2052,7 +2069,7 @@ a,
 @media (max-width: 960px) {
   .lab-explainer-strip,
   .verdict-cards-2 {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -2671,7 +2688,7 @@ video {
 @media (max-width: 960px) {
   .map-grid,
   .lab-two-col {
-    grid-template-columns: 1fr !important;
+    grid-template-columns: minmax(0, 1fr) !important;
   }
 
   .leaflet-frame {
@@ -2681,65 +2698,74 @@ video {
 }
 
 @media (max-width: 768px) {
-  /* Compact wrapped header & horizontally scrollable nav tabs */
-  header,
-  .top-nav,
-  .nav-inner {
+  /* Compact header: brand + text-size toggle on row one, full-width
+     horizontally scrollable section switcher on row two. */
+  .topbar {
     flex-wrap: wrap !important;
-    gap: 0.55rem !important;
-    padding-left: 0.9rem !important;
-    padding-right: 0.9rem !important;
+    gap: 0.5rem !important;
+    padding: 0.6rem 0.9rem !important;
   }
 
-  .nav-tabs,
-  .pill-nav {
+  .view-switcher {
     order: 3;
     width: 100%;
-    justify-content: space-between;
+    justify-content: flex-start;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
   }
-  .nav-tabs::-webkit-scrollbar,
-  .pill-nav::-webkit-scrollbar {
+  .view-switcher::-webkit-scrollbar {
     display: none;
   }
-
-  /* Hero section & background video framing on portrait phones */
-  .hero-section,
-  .story-hero {
-    min-height: 82svh !important;
-    padding: 5.5rem 1.1rem 2.75rem !important;
+  .view-switcher button {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 0.42rem 0.8rem;
+    font-size: 0.8rem;
   }
 
-  .hero-section h1,
-  .story-hero h1 {
-    font-size: clamp(2rem, 8.2vw, 2.9rem) !important;
-    line-height: 1.08 !important;
+  /* Cinematic hero: tighter padding + a headline sized for a phone column */
+  .cinematic-hero {
+    min-height: 80svh;
+    padding: 2.75rem 1.1rem 2.5rem;
   }
 
-  .hero-section p,
-  .story-hero p {
-    font-size: 0.96rem !important;
+  .hero-headline {
+    font-size: clamp(1.7rem, 6.6vw, 2.4rem);
+    line-height: 1.1;
+    margin-bottom: 1rem;
   }
 
-  .hero-actions,
+  .hero-paragraph {
+    font-size: 0.98rem;
+    margin-bottom: 1.5rem;
+  }
+
+  .hero-meta-row {
+    margin-bottom: 1.1rem;
+  }
+
+  .scroll-cue {
+    margin-top: 1.6rem;
+  }
+
   .hero-cta-row {
-    flex-direction: column !important;
-    align-items: stretch !important;
-    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
   }
 
-  .hero-actions button,
   .hero-cta-row button {
     width: 100%;
     justify-content: center;
+    text-align: center;
   }
 
-  /* Workspace spacing & controls */
+  /* Workspace spacing & controls.
+     Note: `.workspace-wrap` is deliberately NOT listed — in the Mumbai view it
+     nests inside `<section class="container-wide">`, so padding here would be
+     applied twice and squeeze the content column. */
   .container-wide,
-  .container-narrow,
-  .workspace-wrap {
+  .container-narrow {
     padding-left: 0.9rem !important;
     padding-right: 0.9rem !important;
   }
@@ -2761,7 +2787,7 @@ video {
   }
 
   .planner-controls {
-    grid-template-columns: 1fr !important;
+    grid-template-columns: minmax(0, 1fr) !important;
   }
 
   .swap-btn {
@@ -2812,6 +2838,72 @@ video {
   }
   .pinned-open-btn {
     width: 100%;
+  }
+
+  /* Tighter vertical rhythm so a phone screen isn't 70% hero + 70% header */
+  .story-block {
+    padding: 2.75rem 1.1rem;
+  }
+
+  .metric-band {
+    padding: 1.4rem 1.1rem;
+  }
+
+  .metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.85rem;
+  }
+
+  .metric-grid strong {
+    font-size: 1.55rem;
+  }
+
+  .metric-grid span {
+    font-size: 0.78rem;
+  }
+
+  /* Two-up info rows drop to a single wrapped column instead of squeezing
+     their labels into unreadable slivers. */
+  .compare-meta,
+  .inspector-top,
+  .local-trip-top,
+  .outcome-top,
+  .board-controls {
+    flex-wrap: wrap;
+  }
+
+  .compare-meta,
+  .inspector-top {
+    align-items: flex-start;
+  }
+
+  /* Long destination / crowd text must be allowed to wrap inside its row */
+  .dep-info,
+  .dep-info strong,
+  .local-trip-meta,
+  .local-trip-sub {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .surface-panel,
+  .inspector-card,
+  .visual-bars-card,
+  .diagram-node {
+    padding: 1.1rem;
+  }
+
+  .pillar-media {
+    min-height: 190px;
+  }
+
+  .pillar-media-text h3 {
+    font-size: 1.35rem;
+  }
+
+  .footer-flex {
+    padding-left: 0;
+    padding-right: 0;
   }
 }
 
